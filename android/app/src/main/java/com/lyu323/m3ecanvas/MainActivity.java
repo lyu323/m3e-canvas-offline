@@ -2,16 +2,23 @@ package com.lyu323.m3ecanvas;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.DownloadListener;
 import android.webkit.PermissionRequest;
@@ -23,12 +30,15 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewFeature;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,27 +47,36 @@ import java.util.List;
  * 单 Activity 的 WebView 壳：页面资源全部来自 APK 内的 assets/web，离线可用。
  *
  * 除了把站点跑起来，这里补齐了 WebView 默认做不到的几件事：
- * 选文件、导出落盘、分享、外链、返回键、剪贴板。
+ * 选文件（含拍照）、导出落盘、分享、外链、返回键、剪贴板、
+ * 以及一个原生设置面板（桌面视口 / 方向锁 / 清缓存 / 更新）。
  */
 public class MainActivity extends Activity {
 
     private static final String SITE = "https://appassets.androidplatform.net";
     private static final String START = SITE + "/index.html";
     private static final String BG = "#FEF7FF";
+    private static final String REPO_URL = "https://github.com/lyu323/m3e-canvas-offline/releases";
+
+    private static final String PREFS = "m3e";
+    private static final String K_DESKTOP = "desktop";
+    private static final String K_PORTRAIT = "portrait";
 
     private static final int REQ_FILE = 1001;
     private static final int REQ_WRITE = 1002;
 
     private WebView web;
     private WebViewAssetLoader loader;
+    private SharedPreferences prefs;
 
     private ValueCallback<Uri[]> fileCallback;
+    private Uri cameraUri;
     private Runnable pendingWriteAction;
 
     @SuppressLint({"SetJavaScriptEnabled"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
 
         FrameLayout root = new FrameLayout(this);
         root.setLayoutParams(new ViewGroup.LayoutParams(
@@ -70,6 +89,7 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(Color.parseColor(BG));
         web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
         root.addView(web);
+        root.addView(buildSettingsButton());
         setContentView(root);
 
         WebSettings s = web.getSettings();
@@ -81,14 +101,16 @@ public class MainActivity extends Activity {
         s.setGeolocationEnabled(false);
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setTextZoom(100);
-        s.setSupportZoom(false);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // 桌面视口下要靠双指缩放操作三栏编辑器，这里必须放开 zoom
+        s.setSupportZoom(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(false);
-        s.setUseWideViewPort(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         }
-        // 系统深色模式下不要让 WebView 自己反色，Material 主题自带亮暗
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, false);
         }
@@ -110,6 +132,16 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return route(request.getUrl());
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // 原生开关与网页开关可能不同步（例如用户清过站点数据），这里补一次
+                if (prefs.getBoolean(K_DESKTOP, false)) {
+                    view.evaluateJavascript(
+                            "(function(){try{if(localStorage.getItem('m3e:desktop')!=='1'){localStorage.setItem('m3e:desktop','1');location.reload();}}catch(e){}})()",
+                            null);
+                }
+            }
         });
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -119,31 +151,7 @@ public class MainActivity extends Activity {
                     fileCallback.onReceiveValue(null);
                 }
                 fileCallback = callback;
-                try {
-                    Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
-                    pick.addCategory(Intent.CATEGORY_OPENABLE);
-                    pick.setType("*/*");
-                    String[] accept = params == null ? null : params.getAcceptTypes();
-                    if (accept != null) {
-                        List<String> types = new ArrayList<>();
-                        for (String t : accept) {
-                            if (t != null && !t.trim().isEmpty()) types.add(t.trim());
-                        }
-                        if (!types.isEmpty()) {
-                            pick.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
-                            pick.setType(types.size() == 1 ? types.get(0) : "*/*");
-                        }
-                    }
-                    if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
-                        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                    }
-                    startActivityForResult(Intent.createChooser(pick, "选择图片"), REQ_FILE);
-                    return true;
-                } catch (ActivityNotFoundException e) {
-                    fileCallback = null;
-                    toast("没有可用的文件选择器");
-                    return false;
-                }
+                return openPicker(params);
             }
 
             @Override
@@ -152,7 +160,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        // 页面里出现的 http(s) 下载链接交给系统浏览器
         web.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {
@@ -164,10 +171,171 @@ public class MainActivity extends Activity {
             WebView.setWebContentsDebuggingEnabled(false);
         }
 
+        applyOrientation();
+
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
             web.loadUrl(START);
+        }
+    }
+
+    /** 右下角半透明齿轮：打开原生设置面板 */
+    private View buildSettingsButton() {
+        int size = dp(42);
+        ImageView button = new ImageView(this);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.setMargins(0, 0, dp(10), dp(96));
+        button.setLayoutParams(lp);
+        button.setImageResource(android.R.drawable.ic_menu_manage);
+        button.setAlpha(0.55f);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0xF2FFFFFF);
+        bg.setStroke(dp(1), 0x33807A8A);
+        button.setBackground(bg);
+        button.setPadding(dp(8), dp(8), dp(8), dp(8));
+        button.setContentDescription("设置");
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSettings();
+            }
+        });
+        return button;
+    }
+
+    private int dp(int value) {
+        return Math.round(getResources().getDisplayMetrics().density * value);
+    }
+
+    private void applyOrientation() {
+        boolean portrait = prefs.getBoolean(K_PORTRAIT, true);
+        setRequestedOrientation(portrait
+                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+    }
+
+    private void showSettings() {
+        final boolean desktop = prefs.getBoolean(K_DESKTOP, false);
+        final boolean portrait = prefs.getBoolean(K_PORTRAIT, true);
+        final String[] items = {
+                "桌面完整编辑器：" + (desktop ? "开" : "关"),
+                "锁定竖屏：" + (portrait ? "开" : "关"),
+                "清除本机设计稿",
+                "检查更新 / 打开仓库",
+                "关于",
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("M3E Canvas 设置")
+                .setItems(items, (dialog, which) -> {
+                    switch (which) {
+                        case 0:
+                            toggleDesktop(!desktop);
+                            break;
+                        case 1:
+                            prefs.edit().putBoolean(K_PORTRAIT, !portrait).apply();
+                            applyOrientation();
+                            toast(!portrait ? "已锁定竖屏" : "已允许旋转");
+                            break;
+                        case 2:
+                            confirmClear();
+                            break;
+                        case 3:
+                            openExternal(REPO_URL);
+                            break;
+                        default:
+                            showAbout();
+                            break;
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void toggleDesktop(boolean on) {
+        prefs.edit().putBoolean(K_DESKTOP, on).apply();
+        toast(on ? "桌面模式：双指缩放操作完整编辑器" : "已切回手机简化版");
+        web.evaluateJavascript("window.__m3e && window.__m3e.setDesktopMode(" + (on ? "true" : "false") + ")", null);
+    }
+
+    private void confirmClear() {
+        new AlertDialog.Builder(this)
+                .setTitle("清除本机设计稿")
+                .setMessage("会删除这台设备上保存的全部画布与设置，且无法恢复。")
+                .setPositiveButton("清除", (d, w) -> {
+                    web.evaluateJavascript("window.__m3e && window.__m3e.clearLocal()", null);
+                    prefs.edit().clear().apply();
+                    toast("已清除");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showAbout() {
+        String version = "1.2.0";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("关于")
+                .setMessage("M3E Canvas 离线版 " + version
+                        + "\n\n基于 lnkiai/m3e-canvas（MIT）改造，资源全部内置，断网可用。"
+                        + "\n桌面模式下渲染 1280 宽的完整三栏编辑器，用双指缩放与拖动操作。")
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    private boolean openPicker(WebChromeClient.FileChooserParams params) {
+        try {
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("*/*");
+            String[] accept = params == null ? null : params.getAcceptTypes();
+            if (accept != null) {
+                List<String> types = new ArrayList<>();
+                for (String t : accept) {
+                    if (t != null && !t.trim().isEmpty()) types.add(t.trim());
+                }
+                if (!types.isEmpty()) {
+                    pick.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
+                    pick.setType(types.size() == 1 ? types.get(0) : "*/*");
+                }
+            }
+            if (params != null && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            }
+
+            Intent chooser = Intent.createChooser(pick, "选择图片");
+            Intent capture = buildCaptureIntent();
+            if (capture != null) {
+                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{capture});
+            }
+            startActivityForResult(chooser, REQ_FILE);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            fileCallback = null;
+            toast("没有可用的文件选择器");
+            return false;
+        }
+    }
+
+    /** 顺带给一个「拍照」入口：网页里的上传按钮现在能直接调相机 */
+    private Intent buildCaptureIntent() {
+        try {
+            File dir = new File(getCacheDir(), "photos");
+            if (!dir.exists() && !dir.mkdirs()) return null;
+            File photo = new File(dir, "shot-" + System.currentTimeMillis() + ".jpg");
+            cameraUri = FileProvider.getUriForFile(this, getPackageName() + ".files", photo);
+            Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            capture.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
+            capture.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (capture.resolveActivity(getPackageManager()) == null) return null;
+            return capture;
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 
@@ -277,19 +445,23 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_FILE) {
             if (fileCallback != null) {
                 Uri[] result = null;
-                if (resultCode == RESULT_OK && data != null) {
-                    if (data.getClipData() != null) {
+                if (resultCode == RESULT_OK) {
+                    if (data != null && data.getClipData() != null) {
                         ClipData clip = data.getClipData();
                         result = new Uri[clip.getItemCount()];
                         for (int i = 0; i < clip.getItemCount(); i++) {
                             result[i] = clip.getItemAt(i).getUri();
                         }
-                    } else if (data.getData() != null) {
+                    } else if (data != null && data.getData() != null) {
                         result = new Uri[]{data.getData()};
+                    } else if (cameraUri != null) {
+                        // 拍照回来时 data 是空的，文件在预先给好的 Uri 里
+                        result = new Uri[]{cameraUri};
                     }
                 }
                 fileCallback.onReceiveValue(result);
                 fileCallback = null;
+                cameraUri = null;
             }
             return;
         }
