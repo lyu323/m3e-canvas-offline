@@ -1,0 +1,17 @@
+# 依赖与产物
+node_modules/
+upstream/
+tools/
+*.tsbuildinfo
+
+# Android 构建中间物
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/assets/web/
+/android/keystore/*.jks
+/android/app/src/main/res/mipmap-xxhdpi/
+
+.DS_Store
+.idea/
