@@ -1,0 +1,54 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.lyu323.m3ecanvas"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.lyu323.m3ecanvas"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+        resConfigs "zh", "en"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("../keystore/m3e-release.jks")
+            storePassword "m3ecanvas"
+            keyAlias "m3e"
+            keyPassword "m3ecanvas"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    // 站点产物整体塞进 assets/web，不走 res 以免 AAPT 处理大文件
+    androidResources {
+        noCompress "woff2", "png", "txt", "json"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ["META-INF/*.kotlin_module"]
+        }
+    }
+}
+
+dependencies {
+    implementation "androidx.webkit:webkit:1.11.0"
+}
