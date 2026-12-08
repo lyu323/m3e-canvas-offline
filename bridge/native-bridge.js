@@ -4,6 +4,63 @@
 (function () {
   "use strict";
 
+  /* ---------- 0. 桌面视口：让手机上也能出完整三栏编辑器 ----------
+   * 上游用媒体查询判断设备：宽度 ≤840 或 粗指针 ≤1024 就切成手机简化版。
+   * 这里把布局视口改成 1280，媒体查询自然不再命中，三栏编辑器就出来了。 */
+  var DESKTOP_KEY = "m3e:desktop";
+  var DEVICE_VIEW = "width=device-width, initial-scale=1, viewport-fit=cover";
+
+  /* 布局宽度的第一手由 inject-bridge 在解析阶段用 document.write 写好；
+   * 但 Next 水合时会重新插一条 device-width 的 viewport，把布局打回手机版，
+   * 所以这里再守一道：水合之后谁改就改回来。 */
+  function desktopOn() {
+    try {
+      return localStorage.getItem(DESKTOP_KEY) === "1";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function desktopView() {
+    var screenWidth = (window.screen && window.screen.width) || window.innerWidth || 390;
+    var scale = Math.min(1, screenWidth / 1280).toFixed(3);
+    return "width=1280, initial-scale=" + scale +
+      ", minimum-scale=0.2, maximum-scale=3, user-scalable=yes, viewport-fit=cover";
+  }
+
+  function applyViewport() {
+    var on = desktopOn();
+    document.documentElement.setAttribute("data-m3e-view", on ? "desktop" : "device");
+    var metas = document.querySelectorAll('meta[name="viewport"]');
+    if (!metas.length) return;
+    var want = on ? desktopView() : DEVICE_VIEW;
+    for (var i = 0; i < metas.length; i++) {
+      if (metas[i].getAttribute("content") !== want) metas[i].setAttribute("content", want);
+    }
+  }
+
+  function watchViewport() {
+    applyViewport();
+    if (typeof MutationObserver !== "function" || !document.head) return;
+    var pending = false;
+    var observer = new MutationObserver(function () {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(function () {
+        pending = false;
+        applyViewport();
+      });
+    });
+    observer.observe(document.head, { childList: true, subtree: true });
+    window.addEventListener("load", applyViewport);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", watchViewport);
+  } else {
+    watchViewport();
+  }
+
   var app = window.Android;
   if (!app || typeof app.isNative !== "function" || !app.isNative()) return;
 
@@ -21,8 +78,10 @@
   function publicUrl(text) {
     var out = String(text == null ? "" : text);
     if (out.indexOf(INTERNAL_HOST) < 0) return out;
-    out = out.replace(new RegExp("https?://" + INTERNAL_HOST.replace(/\./g, "\\.") + "(/index\\.html)?", "gi"), PUBLIC || "");
-    return out;
+    return out.replace(
+      new RegExp("https?://" + INTERNAL_HOST.replace(/\./g, "\\.") + "(/index\\.html)?", "gi"),
+      PUBLIC || ""
+    );
   }
 
   function toast(message) {
@@ -70,7 +129,6 @@
       };
     }
   } catch (e) {
-    /* 不可写就只挂一份全局兜底 */
     window.__m3eShare = share;
   }
 
@@ -166,6 +224,47 @@
       }
     }
     return open ? open.apply(window, arguments) : null;
+  };
+
+  /* ---------- 4. 供原生设置面板调用 ---------- */
+  window.__m3e = {
+    desktopMode: desktopOn,
+    setDesktopMode: function (on) {
+      try {
+        localStorage.setItem(DESKTOP_KEY, on ? "1" : "0");
+      } catch (e) {
+        /* 忽略 */
+      }
+      location.reload();
+    },
+    clearLocal: function () {
+      try {
+        localStorage.clear();
+      } catch (e) {
+        /* 忽略 */
+      }
+      try {
+        if (indexedDB && indexedDB.databases) {
+          indexedDB.databases().then(function (dbs) {
+            (dbs || []).forEach(function (db) {
+              if (db && db.name) indexedDB.deleteDatabase(db.name);
+            });
+            location.reload();
+          });
+          return;
+        }
+      } catch (e) {
+        /* 忽略 */
+      }
+      location.reload();
+    },
+    version: function () {
+      try {
+        return String(app.appVersion ? app.appVersion() : "");
+      } catch (e) {
+        return "";
+      }
+    },
   };
 
   window.__M3E_NATIVE__ = true;
