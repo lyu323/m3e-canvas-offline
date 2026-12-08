@@ -4,102 +4,8 @@
 (function () {
   "use strict";
 
-  /* ---------- 0. 桌面视口：让手机上也能出完整三栏编辑器 ----------
-   * 上游用媒体查询判断设备：宽度 ≤840 或 粗指针 ≤1024 就切成手机简化版。
-   * 这里把布局视口改成 1280，媒体查询自然不再命中，三栏编辑器就出来了。 */
-  var DESKTOP_KEY = "m3e:desktop";
-  var ZOOM_KEY = "m3e:zoom";
-  var DEVICE_VIEW = "width=device-width, initial-scale=1, viewport-fit=cover";
-
-  /* 布局宽度的第一手由 inject-bridge 在解析阶段用 document.write 写好；
-   * 但 Next 水合时会重新插一条 device-width 的 viewport，把布局打回手机版，
-   * 所以这里再守一道：水合之后谁改就改回来。 */
-  function desktopOn() {
-    try {
-      return localStorage.getItem(DESKTOP_KEY) === "1";
-    } catch (e) {
-      return false;
-    }
-  }
-
-  /* 界面大小：小 / 中 / 大，换算成缩放倍数。1280 是上游三栏布局的舒适宽度，
-   * 设备越窄倍数越小；觉得字小就在设置里切到「大」。 */
-  var ZOOM_FACTOR = { small: 0.85, normal: 1.0, large: 1.3 };
-
-  function zoomFactor() {
-    try {
-      return ZOOM_FACTOR[localStorage.getItem(ZOOM_KEY)] || ZOOM_FACTOR.normal;
-    } catch (e) {
-      return ZOOM_FACTOR.normal;
-    }
-  }
-
-  function desktopView() {
-    var screenWidth = (window.screen && window.screen.width) || window.innerWidth || 390;
-    var scale = Math.min(1, (screenWidth / 1280) * zoomFactor());
-    return "width=1280, initial-scale=" + scale.toFixed(3) +
-      ", minimum-scale=0.2, maximum-scale=3, user-scalable=yes, viewport-fit=cover";
-  }
-
-  /* 桌面模式下补几刀样式：去掉页面级横向滚动条（拖动由视觉视口接管），
-   * 细滚动条不抢眼，输入时不因自动缩放而跳动。 */
-  var STYLE_ID = "m3e-desktop-style";
-  var DESKTOP_CSS = [
-    'html[data-m3e-view="desktop"]{overflow-x:hidden;overscroll-behavior-x:none;',
-    "-webkit-text-size-adjust:100%;text-size-adjust:100%;}",
-    'html[data-m3e-view="desktop"] body{overflow-x:hidden;}',
-    'html[data-m3e-view="desktop"] ::-webkit-scrollbar{width:6px;height:6px;}',
-    'html[data-m3e-view="desktop"] ::-webkit-scrollbar-thumb{',
-    "background:rgba(121,116,126,.28);border-radius:3px;}",
-    'html[data-m3e-view="desktop"] ::-webkit-scrollbar-track{background:transparent;}',
-  ].join("");
-
-  function applyDesktopStyle(on) {
-    var existing = document.getElementById(STYLE_ID);
-    if (!on) {
-      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
-      return;
-    }
-    if (existing) return;
-    var style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = DESKTOP_CSS;
-    (document.head || document.documentElement).appendChild(style);
-  }
-
-  function applyViewport() {
-    var on = desktopOn();
-    document.documentElement.setAttribute("data-m3e-view", on ? "desktop" : "device");
-    applyDesktopStyle(on);
-    var metas = document.querySelectorAll('meta[name="viewport"]');
-    if (!metas.length) return;
-    var want = on ? desktopView() : DEVICE_VIEW;
-    for (var i = 0; i < metas.length; i++) {
-      if (metas[i].getAttribute("content") !== want) metas[i].setAttribute("content", want);
-    }
-  }
-
-  function watchViewport() {
-    applyViewport();
-    if (typeof MutationObserver !== "function" || !document.head) return;
-    var pending = false;
-    var observer = new MutationObserver(function () {
-      if (pending) return;
-      pending = true;
-      requestAnimationFrame(function () {
-        pending = false;
-        applyViewport();
-      });
-    });
-    observer.observe(document.head, { childList: true, subtree: true });
-    window.addEventListener("load", applyViewport);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", watchViewport);
-  } else {
-    watchViewport();
-  }
+  /* 1.4.0 起手机走自适应布局：视口就是设备宽度，缩放桌面那套（1280 布局视口、
+   * 界面大小倍数）已整体移除，老版本残留在本地的 m3e:desktop 不做任何处理。 */
 
   var app = window.Android;
   if (!app || typeof app.isNative !== "function" || !app.isNative()) return;
@@ -266,34 +172,7 @@
     return open ? open.apply(window, arguments) : null;
   };
 
-  /* ---------- 4. 供原生设置面板调用 ---------- */
-  function zoomLevel() {
-    try {
-      return localStorage.getItem(ZOOM_KEY) || "normal";
-    } catch (e) {
-      return "normal";
-    }
-  }
-
   window.__m3e = {
-    desktopMode: desktopOn,
-    setDesktopMode: function (on) {
-      try {
-        localStorage.setItem(DESKTOP_KEY, on ? "1" : "0");
-      } catch (e) {
-        /* 忽略 */
-      }
-      location.reload();
-    },
-    zoom: zoomLevel,
-    setZoom: function (level) {
-      try {
-        localStorage.setItem(ZOOM_KEY, level || "normal");
-      } catch (e) {
-        /* 忽略 */
-      }
-      location.reload();
-    },
     clearLocal: function () {
       try {
         localStorage.clear();

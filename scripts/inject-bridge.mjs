@@ -1,8 +1,7 @@
 // 把原生桥脚本注入静态产物：导出、分享、剪贴板这些能力由它接线。
 //
-// 另外在 <head> 里就地写一条视口 meta（而不是事后用 JS 改）：
-// WebView 只在首次布局时读 meta viewport，页面加载完再改基本不生效，
-// 所以「桌面完整编辑器」这件事必须在解析阶段就决定好。
+// 1.4.0 起不再往 <head> 里写 1280 的桌面视口，只把上游的 viewport 规范成
+// width=device-width, viewport-fit=cover（全面屏边缘也铺满）。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,8 +23,8 @@ fs.copyFileSync(bridge, path.join(out, "native-bridge.js"));
 
 const TAG = '<script src="/native-bridge.js" defer></script>';
 
-// 解析阶段决定布局宽度：默认 width=device-width，桌面模式 1280 并缩放到能放下
-const VIEWPORT = `<script>/*m3e-viewport*/(function(){var m='width=device-width, initial-scale=1';try{if(localStorage.getItem('m3e:desktop')==='1'){var w=window.innerWidth||390;var s=Math.min(1,w/1280).toFixed(3);m='width=1280, initial-scale='+s+', minimum-scale=0.2, maximum-scale=3, user-scalable=yes';}}catch(e){}document.write('<meta name="viewport" content="'+m+', viewport-fit=cover">');})();</script>`;
+// 视口就是设备宽度；不再注入 1280 的桌面视口。
+const VIEWPORT = `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`;
 
 function htmlFiles(dir) {
   const found = [];
@@ -45,15 +44,13 @@ for (const file of htmlFiles(out)) {
   let html = fs.readFileSync(file, "utf8");
   let changed = false;
 
-  if (!html.includes("m3e-viewport")) {
-    const replaced = html.replace(/<meta name="viewport" content="[^"]*"\s*\/?>/, VIEWPORT);
-    if (replaced !== html) {
-      html = replaced;
-      viewport++;
-      changed = true;
-    } else if (name === "index.html" || name === "404.html") {
-      console.warn(`${name} 里没找到 viewport meta，跳过替换`);
-    }
+  const replaced = html.replace(/<meta name="viewport" content="[^"]*"\s*\/?>/, VIEWPORT);
+  if (replaced !== html) {
+    html = replaced;
+    viewport++;
+    changed = true;
+  } else if (name === "index.html" || name === "404.html") {
+    console.warn(`${name} 里没找到 viewport meta，跳过替换`);
   }
 
   if (!html.includes("native-bridge.js")) {
@@ -70,4 +67,4 @@ for (const file of htmlFiles(out)) {
   if (changed) fs.writeFileSync(file, html);
 }
 
-console.log(`原生桥已注入 ${injected} 个页面，视口 meta 已重写 ${viewport} 个页面`);
+console.log(`原生桥已注入 ${injected} 个页面，视口 meta 已规范 ${viewport} 个页面`);
