@@ -48,6 +48,16 @@ public class NativeBridge {
         return "https://lnkiai.github.io/m3e-canvas";
     }
 
+    /** 设置面板里显示版本号 */
+    @JavascriptInterface
+    public String appVersion() {
+        try {
+            return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "1.2.0";
+        }
+    }
+
     @JavascriptInterface
     public void toast(final String message) {
         activity.toast(message);
