@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 从上游源码到可安装 APK 的一条命令流水线
 # 依赖：node >= 22、JDK 17、Android SDK（platforms;android-34 / build-tools;34.0.0）
+# 可选：python3 + Pillow（生成多密度图标，缺省时退回单张 512px）
 set -euo pipefail
 
 : "${JAVA_HOME:?请先设置 JAVA_HOME 指向 JDK 17}"
@@ -8,25 +9,33 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-echo "==> 1/6 取上游源码并施加离线改造"
+echo "==> 1/7 取上游源码并施加离线改造"
 node scripts/prepare.mjs
 
-echo "==> 2/6 生成启动图标"
-node scripts/restore-assets.mjs
+echo "==> 2/7 生成启动图标"
+if ! python3 scripts/make-icons.py; then
+  echo "    退回单张 512px 图标"
+  mkdir -p android/app/src/main/res/mipmap-xxhdpi
+  cp upstream/public/icons/icon-512.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+  cp upstream/public/icons/icon-512.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png
+fi
 
 cd upstream
 
-echo "==> 3/6 安装前端依赖"
+echo "==> 3/7 安装前端依赖"
 npm ci --no-audit --no-fund
 
-echo "==> 4/6 字体本地化 + 静态导出 + 目录修正"
+echo "==> 4/7 字体本地化 + 静态导出"
 node "$ROOT/scripts/localize-fonts.mjs"
 NEXT_TELEMETRY_DISABLED=1 npm run build
+
+echo "==> 5/7 导出目录修正 + 注入原生桥"
 node "$ROOT/scripts/fix-export.mjs"
+node "$ROOT/scripts/inject-bridge.mjs"
 
 cd "$ROOT"
 
-echo "==> 5/6 站点塞进 Android assets"
+echo "==> 6/7 站点塞进 Android assets"
 rm -rf android/app/src/main/assets/web
 mkdir -p android/app/src/main/assets
 cp -r upstream/out android/app/src/main/assets/web
@@ -42,7 +51,7 @@ if [ ! -f android/keystore/m3e-release.jks ]; then
     -dname "CN=M3E Canvas, O=lyu323, C=CN" >/dev/null 2>&1
 fi
 
-echo "==> 6/6 编译 APK"
+echo "==> 7/7 编译 APK"
 if command -v gradle >/dev/null 2>&1; then
   ( cd android && gradle --no-daemon :app:assembleRelease )
 else
