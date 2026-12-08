@@ -11,7 +11,10 @@ tools/
 /android/local.properties
 /android/app/src/main/assets/web/
 /android/keystore/*.jks
-/android/app/src/main/res/mipmap-xxhdpi/
+/android/gradle/
+/android/gradlew
+/android/gradlew.bat
+/android/app/src/main/res/mipmap-*
 
 .DS_Store
 .idea/
