@@ -20,6 +20,7 @@ import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.DownloadListener;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -34,6 +35,7 @@ import android.widget.ImageView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewFeature;
@@ -47,8 +49,8 @@ import java.util.List;
  * 单 Activity 的 WebView 壳：页面资源全部来自 APK 内的 assets/web，离线可用。
  *
  * 除了把站点跑起来，这里补齐了 WebView 默认做不到的几件事：
- * 选文件（含拍照）、导出落盘、分享、外链、返回键、剪贴板、
- * 以及一个原生设置面板（桌面视口 / 方向锁 / 清缓存 / 更新）。
+ * 选文件（含拍照）、导出落盘、分享、外链、返回键、剪贴板、系统栏安全区，
+ * 以及一个原生设置面板（桌面视口 / 界面大小 / 方向锁 / 清缓存 / 更新）。
  */
 public class MainActivity extends Activity {
 
@@ -60,6 +62,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "m3e";
     private static final String K_DESKTOP = "desktop";
     private static final String K_PORTRAIT = "portrait";
+    private static final String K_ZOOM = "zoom";
 
     private static final int REQ_FILE = 1001;
     private static final int REQ_WRITE = 1002;
@@ -92,6 +95,8 @@ public class MainActivity extends Activity {
         root.addView(buildSettingsButton());
         setContentView(root);
 
+        applyWindowBars(root);
+
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -108,6 +113,8 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // 滚动时把不可见区域预栅格化，长列表下更跟手
+        s.setOffscreenPreRaster(true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         }
@@ -180,19 +187,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 右下角半透明齿轮：打开原生设置面板 */
+    /** 右下角半透明齿轮：打开原生设置面板（做小做淡，尽量不挡画布） */
     private View buildSettingsButton() {
-        int size = dp(42);
+        int size = dp(36);
         ImageView button = new ImageView(this);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
         lp.gravity = Gravity.BOTTOM | Gravity.END;
-        lp.setMargins(0, 0, dp(10), dp(96));
+        lp.setMargins(0, 0, dp(8), dp(104));
         button.setLayoutParams(lp);
         button.setImageResource(android.R.drawable.ic_menu_manage);
-        button.setAlpha(0.55f);
+        button.setAlpha(0.38f);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xF2FFFFFF);
+        bg.setColor(0xE6FFFFFF);
         bg.setStroke(dp(1), 0x33807A8A);
         button.setBackground(bg);
         button.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -204,6 +211,41 @@ public class MainActivity extends Activity {
             }
         });
         return button;
+    }
+
+    /**
+     * Android 15 起强制 edge-to-edge，WebView 会顶到状态栏下面（顶栏被时间电量压住）。
+     * 这里显式接管系统栏，把高度换成 padding，内容就落在安全区内。
+     */
+    private void applyWindowBars(final View root) {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            getWindow().setStatusBarColor(Color.parseColor(BG));
+            getWindow().setNavigationBarColor(Color.parseColor(BG));
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+                int top;
+                int bottom;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    android.graphics.Insets bars = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                    top = bars.top;
+                    // 键盘弹出时把底部让给输入法，页面才不会被挡住
+                    bottom = Math.max(bars.bottom, ime.bottom);
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                view.setPadding(0, top, 0, bottom);
+                return insets;
+            }
+        });
     }
 
     private int dp(int value) {
@@ -220,8 +262,10 @@ public class MainActivity extends Activity {
     private void showSettings() {
         final boolean desktop = prefs.getBoolean(K_DESKTOP, false);
         final boolean portrait = prefs.getBoolean(K_PORTRAIT, true);
+        final String zoom = prefs.getString(K_ZOOM, "normal");
         final String[] items = {
                 "桌面完整编辑器：" + (desktop ? "开" : "关"),
+                "界面大小：" + zoomLabel(zoom),
                 "锁定竖屏：" + (portrait ? "开" : "关"),
                 "清除本机设计稿",
                 "检查更新 / 打开仓库",
@@ -235,14 +279,17 @@ public class MainActivity extends Activity {
                             toggleDesktop(!desktop);
                             break;
                         case 1:
+                            cycleZoom(zoom);
+                            break;
+                        case 2:
                             prefs.edit().putBoolean(K_PORTRAIT, !portrait).apply();
                             applyOrientation();
                             toast(!portrait ? "已锁定竖屏" : "已允许旋转");
                             break;
-                        case 2:
+                        case 3:
                             confirmClear();
                             break;
-                        case 3:
+                        case 4:
                             openExternal(REPO_URL);
                             break;
                         default:
@@ -260,6 +307,20 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.__m3e && window.__m3e.setDesktopMode(" + (on ? "true" : "false") + ")", null);
     }
 
+    private String zoomLabel(String zoom) {
+        if ("small".equals(zoom)) return "小";
+        if ("large".equals(zoom)) return "大";
+        return "中";
+    }
+
+    /** 小 → 中 → 大 循环，仅桌面模式生效，切完自动重载 */
+    private void cycleZoom(String current) {
+        String next = "small".equals(current) ? "normal" : ("normal".equals(current) ? "large" : "small");
+        prefs.edit().putString(K_ZOOM, next).apply();
+        toast("界面大小：" + zoomLabel(next));
+        web.evaluateJavascript("window.__m3e && window.__m3e.setZoom('" + next + "')", null);
+    }
+
     private void confirmClear() {
         new AlertDialog.Builder(this)
                 .setTitle("清除本机设计稿")
@@ -274,7 +335,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAbout() {
-        String version = "1.2.0";
+        String version = "1.3.0";
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException ignored) {
@@ -283,7 +344,8 @@ public class MainActivity extends Activity {
                 .setTitle("关于")
                 .setMessage("M3E Canvas 离线版 " + version
                         + "\n\n基于 lnkiai/m3e-canvas（MIT）改造，资源全部内置，断网可用。"
-                        + "\n桌面模式下渲染 1280 宽的完整三栏编辑器，用双指缩放与拖动操作。")
+                        + "\n桌面模式下渲染 1280 宽的完整三栏编辑器；字太小就调“界面大小”，"
+                        + "需要时用双指缩放、拖动平移。")
                 .setPositiveButton("知道了", null)
                 .show();
     }
