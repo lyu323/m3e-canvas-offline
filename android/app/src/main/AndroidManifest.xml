@@ -3,11 +3,16 @@
 
     <!-- 离线使用不需要联网；保留联网权限仅为可选的 AI 面板与外链分享 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 仅 Android 9 及以下把导出文件写到公共下载目录时需要 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
