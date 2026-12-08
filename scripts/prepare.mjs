@@ -40,3 +40,6 @@ if (theme.includes("fonts.googleapis.com")) {
   throw new Error("theme.ts 仍在请求 Google Fonts：覆盖未生效");
 }
 console.log("离线改造已生效");
+
+// 手机自适应布局（源码级改造，见 scripts/patch-mobile.mjs）
+await import("./patch-mobile.mjs");
